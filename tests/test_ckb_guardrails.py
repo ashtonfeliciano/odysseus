@@ -329,7 +329,9 @@ def test_policy_prompt_reports_missing_router(tmp_path, monkeypatch):
 
     prompt = guard.get_policy_prompt()
 
-    assert "Required router unavailable" in prompt
+    # C4 boot contract: a missing router fails closed inside boot_contract_check
+    assert "BOOT CONTRACT BROKEN - router missing" in prompt
+    assert "Stop before non-trivial CKB work" in prompt
     assert "CKB operating contract" in prompt
 
 
