@@ -900,6 +900,10 @@ def _build_system_prompt(
         agent_prompt = get_policy_prompt() + "\n\n" + agent_prompt
     except Exception:
         logger.exception("CKB policy prompt injection failed")
+        # fail CLOSED (CKB_Overhaul C4): a raised injection must never leave the request
+        # running without the boot contract - say so and tell the agent to stop.
+        agent_prompt = ("- BOOT CONTRACT BROKEN - policy prompt injection raised. "
+                        "Stop before non-trivial CKB work and report it.\n\n") + agent_prompt
 
     # Document context is kept as a SEPARATE message (not merged into the tool
     # prompt) so the context trimmer doesn't destroy it when truncating the
