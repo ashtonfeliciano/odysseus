@@ -15,7 +15,7 @@ import time
 from contextlib import contextmanager
 from contextvars import ContextVar
 from pathlib import Path
-from typing import Any, Dict, Iterable, Optional
+from typing import List, Tuple, Any, Dict, Iterable, Optional
 
 
 _DEFAULT_CKB_ROOT = Path(r"C:\CKB") if os.name == "nt" else Path("/root/CKB")
@@ -186,32 +186,145 @@ def _redact(value: Any, parent_key: str = "") -> Any:
     return value
 
 
-def get_policy_prompt() -> str:
-    # Fable Brain behavioral instructions — optional, skipped if file missing.
-    # Edit C:\CKB\FABLE_BRAIN_INSTRUCTIONS.md in Obsidian to update; changes
-    # take effect on the next request without any container restart.
-    fable_path = CKB_ROOT / "FABLE_BRAIN_INSTRUCTIONS.md"
+def boot_contract_check(root: Optional[Path] = None, pins: Optional[dict] = None) -> Tuple[bool, str, str]:
+    """Mirror of Scripts/boot_contract_guard.ps1 for the boot file core_instructions.md.
+
+    Returns (ok, reason, boot_text). ok=False when the file is missing, empty/short, missing a
+    section anchor, missing/out-of-order Fable titles or rule names, or its LF-normalized sha256
+    differs from Scripts/boot_contract_pins.json (same pins file as the PowerShell guard).
+    Pass `pins` to validate against ONE snapshot shared with the caller (pass-9 #7) - a
+    concurrent pins recut can then never mix contract generations between boot and router.
+    Edit C:/CKB/core_instructions.md in Obsidian + re-cut the pins under the Codex loop; changes
+    take effect on the next request without any container restart.
+    """
+    import hashlib, json, re as _re
+    root = root or CKB_ROOT
+    boot_path = root / "core_instructions.md"
+    pins_path = root / "Scripts" / "boot_contract_pins.json"
+    if pins is None:
+        try:
+            pins = json.loads(pins_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            return False, f"pins file unreadable: {pins_path} ({exc})", ""
+    if not isinstance(pins, dict):
+        # valid-but-wrong JSON ([] or "x") must degrade, never raise out of the prompt path (pass-5 #7)
+        return False, f"pins file malformed (not an object): {pins_path}", ""
     try:
-        fable_brain = fable_path.read_text(encoding="utf-8", errors="replace").strip()
+        text = boot_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
     except OSError:
-        fable_brain = ""
+        return False, f"missing {boot_path}", ""
+    if len(text.strip()) < 5000:
+        return False, f"boot file too short ({len(text.strip())} chars)", ""
+    if len(text) > 15000:
+        # same ceiling as the PowerShell guard (Codex pass-4 #6): a boot the ps1 guard would
+        # reject must never pass here, or the two guards disagree about the same file.
+        return False, f"boot file too long ({len(text)} chars, guard max 15000)", ""
+    anchors = [int(m.group(1)) for m in _re.finditer(r"(?m)^## (\d+)\.", text)]
+    if anchors[:10] != list(range(1, 11)):
+        return False, "section anchors 1-10 missing or out of order", ""
+    i1, i2, i3 = text.find("\n## 1."), text.find("\n## 2."), text.find("\n## 3.")
+    if not (0 <= i1 < i2 < i3):
+        return False, "sections 1-3 not found in order", ""
+    for _key in ("fable_titles", "rule_names"):
+        _v = pins.get(_key)
+        # a scalar or mixed-type field must degrade, never TypeError out of in_order (pass-6 #7)
+        if not isinstance(_v, list) or not _v or not all(isinstance(_x, str) and _x.strip() for _x in _v):
+            return False, f"pins field malformed (expected list of names): {_key}", ""
+    def in_order(chunk: str, names: List[str], label: str) -> Optional[str]:
+        pos = -1
+        for n in names:
+            k = chunk.find(n, pos + 1)
+            if k < 0:
+                return f"{label} missing or out of order: {n}"
+            pos = k
+        return None
+    err = in_order(text[i1:i2], pins.get("fable_titles", []), "Fable title") or in_order(text[i2:i3], pins.get("rule_names", []), "rule name")
+    if err:
+        return False, err, ""
+    if hashlib.sha256(text.encode("utf-8")).hexdigest() != pins.get("boot_sha256"):
+        return False, "boot file hash differs from its approved pin", ""
+    for _req in ("boot_sha256", "router_sha256", "fable_titles", "rule_names"):
+        if not pins.get(_req):
+            return False, f"pins file incomplete: missing {_req}", ""
+    _names = list(pins.get("rule_names") or [])
+    # exactly 27 hard rules (Codex pass-3 #5): the count is a LITERAL here, never read from the
+    # pins - a recut pins file cannot quietly bless 26. rule_count, when pinned, must also be 27.
+    if len(_names) != 27:
+        return False, f"pins list {len(_names)} rule names, expected exactly 27", ""
+    if "rule_count" in pins and pins.get("rule_count") != 27:
+        # presence-based, matching the ps1 guard (pass-8 #9): rule_count 0 or null must fail too
+        return False, f"pins rule_count is {pins.get('rule_count')}, expected exactly 27", ""
+    # exactly 9 Fable titles, the same literal the ps1 guard enforces (Codex pass-4 #6): recut
+    # pins cannot quietly bless a lost Fable rule.
+    if len(list(pins.get("fable_titles") or [])) != 9:
+        return False, f"pins list {len(list(pins.get('fable_titles') or []))} Fable titles, expected exactly 9", ""
+    if pins.get("router_sha256"):
+        try:
+            rt = (root / "GLOBAL_AI_ROUTER.md").read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+        except OSError:
+            return False, "router missing", ""
+        if hashlib.sha256(rt.encode("utf-8")).hexdigest() != pins["router_sha256"]:
+            return False, "router hash differs from its approved pin", ""
+    if pins.get("block_all"):
+        for key, rel in (("claude_global_sha256", "AI_Configs/Claude/CLAUDE.md"), ("claude_root_sha256", "CLAUDE.md"),
+                         ("agents_sha256", "AGENTS.md"), ("codex_agents_sha256", "AI_Configs/Codex/AGENTS.md")):
+            pin = pins.get(key)
+            if not pin:
+                # block_all promises ALL SIX files are pinned (boot + router are required above);
+                # a missing companion hash is a broken promise, never a silent skip (Codex pass-3 #4)
+                return False, f"pins file incomplete under block_all: missing {key}", ""
+            try:
+                ft = (root / rel).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+            except OSError:
+                return False, f"pin drift (block_all): {rel} missing", ""
+            if hashlib.sha256(ft.encode("utf-8")).hexdigest() != pin:
+                return False, f"pin drift (block_all): {rel}", ""
+    return True, "", text
+
+
+def get_policy_prompt() -> str:
+    # The ONE boot file (core_instructions.md; section 1 = Fable Brain's 9 rules). Fail closed:
+    # if it cannot be proven whole, the prompt says so and tells the agent to stop (ruling 2026-08-23).
+    # Pins are read ONCE here and shared with boot_contract_check and the router re-hash below,
+    # so a concurrent recut can never mix contract generations (pass-9 #7).
+    import hashlib as _hl2, json as _js2
+    _pins_path = CKB_ROOT / "Scripts" / "boot_contract_pins.json"
+    try:
+        _pins = _js2.loads(_pins_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as _exc:
+        return (
+            CKB_POLICY_PROMPT
+            + f"\n- BOOT CONTRACT BROKEN - pins file unreadable: {_pins_path} ({_exc})"
+            + ". Required boot contract unavailable. Stop before non-trivial CKB work and report it."
+        )
+    ok, why, boot = boot_contract_check(pins=_pins)
+    if not ok:
+        return (
+            CKB_POLICY_PROMPT
+            + "\n- BOOT CONTRACT BROKEN - " + why
+            + ". Required boot contract unavailable. Stop before non-trivial CKB work and report it."
+        )
 
     router_path = CKB_ROOT / "GLOBAL_AI_ROUTER.md"
     try:
-        router = router_path.read_text(encoding="utf-8", errors="replace").strip()
+        router_lf = router_path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
     except OSError:
-        base = (fable_brain + "\n\n" + CKB_POLICY_PROMPT) if fable_brain else CKB_POLICY_PROMPT
         return (
-            base
+            boot.strip() + "\n\n" + CKB_POLICY_PROMPT
             + "\n- Required router unavailable. Stop before non-trivial CKB work "
             + f"and report the missing file: {router_path}"
         )
+    # this re-read is what gets DELIVERED, so it is re-hashed against the SAME pins snapshot
+    # used above (pass-7 #8, pass-9 #7) - unhashed bytes or a mixed generation never ship
+    _rpin = _pins.get("router_sha256") if isinstance(_pins, dict) else None
+    if not _rpin or _hl2.sha256(router_lf.encode("utf-8")).hexdigest() != _rpin:
+        return (
+            CKB_POLICY_PROMPT
+            + "\n- BOOT CONTRACT BROKEN - router re-read failed its pin"
+            + ". Required boot contract unavailable. Stop before non-trivial CKB work and report it."
+        )
 
-    parts = []
-    if fable_brain:
-        parts.append(fable_brain)
-    parts.append(CKB_POLICY_PROMPT)
-    parts.append("## Injected global AI router\n" + router)
+    parts = [boot.strip(), CKB_POLICY_PROMPT, "## Injected global AI router\n" + router_lf.strip()]
     return "\n\n".join(parts)
 
 
@@ -847,7 +960,7 @@ def run_ckb_preflight(
         loaded.append(str(path))
         blocks.append(f"## FILE: {path}\n{text}")
 
-    lessons_root = CKB_ROOT / "📦 Lessons_learned"
+    lessons_root = CKB_ROOT / "Lessons_learned"  # emoji prefix retired 2026-07-20; fixed 2026-08-23
     lesson_files = sorted(lessons_root.rglob("*.md")) if lessons_root.is_dir() else []
     wanted = _tokens(task + " " + " ".join(str(path) for path in targets))
     wanted.update({"approval", "ckb", "gbrain", "mcp", "odysseus", "preflight"})

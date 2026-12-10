@@ -11,7 +11,7 @@ from src.agent_runtime.authority import OperationGrant, RequestAuthority
 def _build_ckb(tmp_path: Path, monkeypatch) -> Path:
     root = tmp_path / "CKB"
     project = root / "Projects" / "Example"
-    lessons = root / "📦 Lessons_learned"
+    lessons = root / "Lessons_learned"
     project.mkdir(parents=True)
     lessons.mkdir()
     (root / "GLOBAL_AI_ROUTER.md").write_text(
@@ -25,6 +25,7 @@ def _build_ckb(tmp_path: Path, monkeypatch) -> Path:
         "# GBrain approval\nUse exact one-time approval for destructive calls.\n",
         encoding="utf-8",
     )
+    _make_boot(root)  # boot contract required since the 2026-08 lean-up
     monkeypatch.setattr(guard, "CKB_ROOT", root)
     monkeypatch.setattr(guard, "_state_path", lambda: tmp_path / "state.json")
     # Upstream treats the pre-setup window as non-admin, so tests name the
@@ -726,3 +727,157 @@ def test_upstream_card_carries_fork_note_or_refuses_early(tmp_path, monkeypatch)
     # A read needs no note; upstream's text is unchanged.
     read = _fork_upstream_card_check(ToolBlock("mcp__gbrain01__search", "{}"), "session-1", "ashton")
     assert _fork_card_reason(read, "Untrusted context seen.") == "Untrusted context seen."
+
+
+# --- boot contract (core_instructions.md) - CKB_Overhaul S07, 2026-08-23 ---------------------------
+import hashlib as _hl, json as _js
+
+
+def _make_boot(root, titles=None, rules=None, body="x " * 120):
+    # default body sized so the whole fixture lands between the 5,000 floor and the
+    # 15,000 ceiling the guard now enforces (Codex pass-5 #4)
+    titles = titles if titles is not None else [f"**TITLE {i}.**" for i in range(1, 10)]
+    rules = rules if rules is not None else [f"**Rule {i}.**" for i in range(1, 28)]
+    lines = ["---", "title: t", "---", "", "# boot", "", "## Boot contract", "", body, "", "## 1. Fable Brain", ""]
+    for i, t in enumerate(titles, 1):
+        lines += [f"{i}. {t} {body}", ""]
+    lines += ["## 2. Hard rules", ""] + [f"- {r} {body}" for r in rules]
+    for sct in range(3, 11):
+        lines += ["", f"## {sct}. Section {sct}", "", body]
+    text = "\n".join(lines) + "\n"
+    (root / "core_instructions.md").write_text(text, encoding="utf-8")
+    router_path = root / "GLOBAL_AI_ROUTER.md"
+    if router_path.exists():
+        # An existing fixture router (e.g. _build_ckb's "Use direct language..." text) is
+        # PRESERVED and its own hash pinned - never overwritten (Codex pass-3 #6), so the
+        # pre-lean-up router assertions in this file keep passing.
+        router = router_path.read_text(encoding="utf-8")
+    else:
+        router = "# router fixture\n" + body + "\n"
+        router_path.write_text(router, encoding="utf-8")
+    (root / "Scripts").mkdir(exist_ok=True)
+    (root / "Scripts" / "boot_contract_pins.json").write_text(_js.dumps({
+        "boot_sha256": _hl.sha256(text.encode("utf-8")).hexdigest(),
+        "router_sha256": _hl.sha256(router.encode("utf-8")).hexdigest(),
+        "fable_titles": titles, "rule_names": rules, "rule_count": len(rules),
+        "block_all": False}), encoding="utf-8")
+    return text
+
+
+def test_boot_contract_good(tmp_path):
+    _make_boot(tmp_path)
+    ok, why, text = guard.boot_contract_check(tmp_path)
+    assert ok and not why and "## 1. Fable Brain" in text
+
+
+def test_boot_contract_missing(tmp_path):
+    (tmp_path / "Scripts").mkdir()
+    (tmp_path / "Scripts" / "boot_contract_pins.json").write_text("{}", encoding="utf-8")
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "missing" in why
+
+
+def test_boot_contract_pins_missing(tmp_path):
+    _make_boot(tmp_path)
+    (tmp_path / "Scripts" / "boot_contract_pins.json").unlink()
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "pins" in why
+
+
+def test_boot_contract_empty_and_truncated(tmp_path):
+    text = _make_boot(tmp_path)
+    (tmp_path / "core_instructions.md").write_text("", encoding="utf-8")
+    assert not guard.boot_contract_check(tmp_path)[0]
+    (tmp_path / "core_instructions.md").write_text(text[: text.index("## 3.")], encoding="utf-8")
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "anchors" in why
+
+
+def test_boot_contract_renamed_rule_and_changed_body(tmp_path):
+    text = _make_boot(tmp_path)
+    (tmp_path / "core_instructions.md").write_text(text.replace("**Rule 14.**", "**Rule 14!**"), encoding="utf-8")
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "rule name" in why
+    (tmp_path / "core_instructions.md").write_text(text.replace("x x x", "x y x", 1), encoding="utf-8")
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "hash" in why
+
+
+def test_boot_contract_oversize(tmp_path):
+    # mirrors the ps1 guard's 15,000-char ceiling (Codex pass-4 #6)
+    _make_boot(tmp_path, body="x " * 3000)
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "too long" in why
+
+
+def test_boot_contract_eight_titles(tmp_path):
+    # a recut pins file with 8 Fable titles must fail, never quietly bless a lost rule (pass-4 #6)
+    _make_boot(tmp_path, titles=[f"**TITLE {i}.**" for i in range(1, 9)])
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "Fable titles" in why
+
+
+def test_boot_contract_block_all_missing_companion(tmp_path):
+    # block_all with no companion hashes = incomplete pins, never a silent skip (pass-3 #4)
+    _make_boot(tmp_path)
+    pins_path = tmp_path / "Scripts" / "boot_contract_pins.json"
+    pins = _js.loads(pins_path.read_text(encoding="utf-8"))
+    pins["block_all"] = True
+    pins_path.write_text(_js.dumps(pins), encoding="utf-8")
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "incomplete under block_all" in why
+
+
+def test_boot_contract_pins_wrong_shape(tmp_path):
+    # valid JSON that is not an object must degrade, never raise (pass-5 #7)
+    _make_boot(tmp_path)
+    (tmp_path / "Scripts" / "boot_contract_pins.json").write_text("[]", encoding="utf-8")
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "malformed" in why
+
+
+def test_boot_contract_rule_count_zero(tmp_path):
+    # a present-but-zero (or null) rule_count must fail by PRESENCE, not truthiness (pass-8 #9)
+    _make_boot(tmp_path)
+    pins_path = tmp_path / "Scripts" / "boot_contract_pins.json"
+    pins = _js.loads(pins_path.read_text(encoding="utf-8"))
+    pins["rule_count"] = 0
+    pins_path.write_text(_js.dumps(pins), encoding="utf-8")
+    ok, why, _ = guard.boot_contract_check(tmp_path)
+    assert not ok and "rule_count" in why
+
+
+def test_boot_contract_pins_scalar_fields(tmp_path):
+    # a scalar fable_titles / rule_names must degrade, never TypeError (pass-6 #7).
+    # fixture REBUILT per case so each bad field is tested from clean pins (pass-7 #9)
+    pins_path = tmp_path / "Scripts" / "boot_contract_pins.json"
+    for bad in ({"fable_titles": "x"}, {"rule_names": 27}, {"fable_titles": ["ok", 3]}):
+        _make_boot(tmp_path)
+        pins = _js.loads(pins_path.read_text(encoding="utf-8"))
+        pins.update(bad)
+        pins_path.write_text(_js.dumps(pins), encoding="utf-8")
+        ok, why, _ = guard.boot_contract_check(tmp_path)
+        assert not ok and "malformed" in why
+
+
+def test_policy_prompt_fail_closed_and_good(tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "CKB_ROOT", tmp_path)
+    (tmp_path / "Scripts").mkdir()
+    out = guard.get_policy_prompt()
+    assert "BOOT CONTRACT BROKEN" in out and "Stop before non-trivial CKB work" in out
+    _make_boot(tmp_path)
+    out = guard.get_policy_prompt()
+    assert "## 1. Fable Brain" in out and "BOOT CONTRACT BROKEN" not in out
+
+
+def test_policy_prompt_malformed_pins_and_missing_router(tmp_path, monkeypatch):
+    monkeypatch.setattr(guard, "CKB_ROOT", tmp_path)
+    _make_boot(tmp_path)
+    (tmp_path / "Scripts" / "boot_contract_pins.json").write_text("{ not json", encoding="utf-8")
+    assert "BOOT CONTRACT BROKEN" in guard.get_policy_prompt()
+    _make_boot(tmp_path)
+    (tmp_path / "GLOBAL_AI_ROUTER.md").unlink()
+    assert "BOOT CONTRACT BROKEN" in guard.get_policy_prompt()
+    _make_boot(tmp_path)
+    (tmp_path / "GLOBAL_AI_ROUTER.md").write_text("", encoding="utf-8")
+    assert "BOOT CONTRACT BROKEN" in guard.get_policy_prompt()
