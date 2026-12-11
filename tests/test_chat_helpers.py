@@ -475,8 +475,13 @@ def _saved_content(monkeypatch, full_response, metrics):
     return sess.history[-1].content
 
 
-def test_save_assistant_response_keeps_shown_code_fences_when_no_tool_ran(monkeypatch):
-    content = _saved_content(monkeypatch, _SHOWN_BASH_REPLY, {"model": "m"})
+@pytest.mark.parametrize("tool_events", [
+    [],
+    # An MCP tool is never started by a fence, so the fences are still examples.
+    [{"tool": "mcp__gbrain01__search", "command": "{}"}],
+], ids=["no tool", "mcp tool only"])
+def test_save_assistant_response_keeps_shown_code_fences_when_no_fence_tool_ran(monkeypatch, tool_events):
+    content = _saved_content(monkeypatch, _SHOWN_BASH_REPLY, {"model": "m", "tool_events": tool_events})
 
     assert content.count("```") == 2
     assert "alpine tar -czf /backup/myvolume.tar.gz -C /volume ." in content
