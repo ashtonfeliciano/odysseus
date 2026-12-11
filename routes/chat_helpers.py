@@ -1711,7 +1711,7 @@ def save_assistant_response(
         from src.tool_types import TOOL_TAGS
         fence_tool_ran = any(
             isinstance(event, dict)
-            and str(event.get("tool") or "").rsplit("__", 1)[-1] in TOOL_TAGS
+            and str(event.get("tool")).rsplit("__", 1)[-1] in TOOL_TAGS
             for event in md.get("tool_events") or []
         )
         full_response = strip_tool_blocks(

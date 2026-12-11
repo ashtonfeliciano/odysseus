@@ -478,7 +478,7 @@ def _saved_content(monkeypatch, full_response, metrics):
 @pytest.mark.parametrize("tool_events", [
     [],
     # No fence can start this MCP tool, so the fences are still examples.
-    [{"tool": "mcp__gbrain01__search", "command": "{}"}],
+    [{"tool": "mcp__gbrain01__search"}],
 ], ids=["no tool", "mcp tool only"])
 def test_save_assistant_response_keeps_shown_code_fences_when_no_fence_tool_ran(monkeypatch, tool_events):
     content = _saved_content(monkeypatch, _SHOWN_BASH_REPLY, {"model": "m", "tool_events": tool_events})
@@ -495,7 +495,7 @@ def test_save_assistant_response_keeps_shown_code_fences_when_no_fence_tool_ran(
 def test_save_assistant_response_still_strips_fences_that_ran_as_tools(monkeypatch, fence, tool):
     content = _saved_content(
         monkeypatch, f"Checking.\n\n{fence}\n\nDone.",
-        {"model": "m", "tool_events": [{"tool": tool, "command": "x"}]},
+        {"model": "m", "tool_events": [{"tool": tool}]},
     )
 
     assert content == "Checking.\n\nDone."
