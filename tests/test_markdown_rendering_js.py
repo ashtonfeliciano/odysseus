@@ -541,3 +541,182 @@ def test_dotted_python_import_paths_are_not_autolinked(node_available):
     assert 'href="https://imblearn.com' not in html
     assert 'href="https://sklearn.me' not in html
     assert 'href="https://example.com/docs"' in html
+
+
+# Reply look 3 (2026-12-11): highlights, nested sub-points, sources box.
+
+_TASK_CHECK = '<span class="task-check" aria-hidden="true"></span>'
+
+
+@pytest.mark.parametrize("markdown, expected", [
+    # Exact output of the renderer before nested lists were added (60fb61c8).
+    ("Steps:\n\n1. First\n2. Second\n3. Third\n\nAfter",
+     "<p>Steps:</p>\n<ol><li>First</li>\n<li>Second</li>\n<li>Third</li></ol>\n\n<p>After</p>"),
+    ("- one\n- two\n- three", "<ul><li>one</li>\n<li>two</li>\n<li>three</li></ul>"),
+    ("- [x] done\n- [ ] open\n- plain",
+     f'<ul><li class="task-item task-done">{_TASK_CHECK}<span class="task-text">done</span></li>\n'
+     f'<li class="task-item">{_TASK_CHECK}<span class="task-text">open</span></li>\n<li>plain</li></ul>'),
+])
+def test_flat_list_output_is_unchanged(node_available, markdown, expected):
+    assert _run_markdown_case(markdown) == expected
+
+
+def test_numbered_list_resuming_after_a_break_keeps_its_number(node_available):
+    html = _run_markdown_case("1. a\n\n```\ncode\n```\n\n2. b")
+
+    assert html.startswith("<ol><li>a</li></ol>")
+    assert '<ol start="2"><li>b</li></ol>' in html
+    assert "<p><ol" not in html
+
+
+def test_numbered_list_that_starts_past_1_keeps_its_number(node_available):
+    # As in standard Markdown; the renderer before look 3 (60fb61c8) showed this list as 1, 2.
+    assert _run_markdown_case("2. b\n3. c") == '<ol start="2"><li>b</li>\n<li>c</li></ol>'
+
+
+def test_indented_sub_points_nest_three_levels_deep(node_available):
+    html = _run_markdown_case("- a\n  - b\n    - c\n      - d\n- e")
+
+    assert html == "<ul><li>a<ul><li>b<ul><li>c<ul><li>d</li></ul></li></ul></li></ul></li><li>e</li></ul>"
+
+
+def test_numbered_list_with_tab_indented_bullets_nests(node_available):
+    html = _run_markdown_case("1. one\n\t- tab sub\n2. two")
+
+    assert html == "<ol><li>one<ul><li>tab sub</li></ul></li><li>two</li></ol>"
+
+
+def test_nested_check_list_items_keep_the_task_markup(node_available):
+    html = _run_markdown_case("- [ ] top\n  - [x] sub done\n  * star sub")
+
+    assert html == (
+        f'<ul><li class="task-item">{_TASK_CHECK}<span class="task-text">top</span>'
+        f'<ul><li class="task-item task-done">{_TASK_CHECK}<span class="task-text">sub done</span></li>'
+        "<li>star sub</li></ul></li></ul>"
+    )
+
+
+def test_indented_code_block_and_bullets_stay_inside_their_numbered_step(node_available):
+    # Seen in the live app 2026-12-11: the bullets showed as raw dashes and step 2 showed as 1.
+    html = _run_markdown_case(
+        "1. **Find the volume name** with `docker volume ls`, then run a temporary container:\n\n"
+        "   ```bash\n"
+        "   docker run --rm \\\n"
+        "     -v myvolume:/volume:ro \\\n"
+        "     alpine tar -czf /backup/myvolume.tar.gz -C /volume .\n"
+        "   ```\n\n"
+        "   - `--rm` deletes the helper container when it exits.\n"
+        "   - `-v myvolume:/volume` attaches the named volume.\n\n"
+        "2. **Stop anything writing to it first** if the data can change mid-copy."
+    )
+
+    assert html.startswith("<ol><li><strong>Find the volume name</strong> with <code>docker volume ls</code>")
+    assert html.count("<ol>") == 1 and html.endswith("</li></ol>")
+    step1 = html[:html.index("<li><strong>Stop anything")]
+    assert '<pre><code class="language-bash" data-lang="bash">docker run --rm \\\n  -v myvolume' in step1
+    assert "<ul><li><code>--rm</code> deletes the helper container when it exits.</li>" in step1
+    assert "<p>" not in html and "- <code>" not in html
+
+
+def test_highlight_renders_as_escaped_mark(node_available):
+    html = _run_markdown_case("Use ==this part== now and ==<b>bold</b>== too.")
+
+    assert "<mark>this part</mark>" in html
+    assert "<mark>&lt;b&gt;bold&lt;/b&gt;</mark>" in html
+    assert "<b>" not in html
+
+
+@pytest.mark.parametrize("markdown", [
+    "if a == b == c then",
+    "compare x==y and z==w",
+    "use `==code==` here",
+    "```\n==block==\n```",
+    "a === b === c",
+    "== spaced ==",
+    "x==y== z",  # a letter just before the opening pair
+    "a == b== c",  # a space just inside the opening pair
+])
+def test_highlight_ignores_operators_and_code(node_available, markdown):
+    assert "<mark>" not in _run_markdown_case(markdown)
+
+
+@pytest.mark.parametrize("markdown, heading", [
+    ("## Sources\n\n- [A](https://a.example.com)\n- [B](https://b.example.com)\n\nAfter text", "<h2>Sources</h2>"),
+    ("**References:**\n1. [A](https://a.example.com)\n   - note\n2. B\n\nAfter", "<p><strong>References:</strong></p>"),
+    ("### citations\n- one", "<h3>citations</h3>"),
+    ("**Sources**\n- a\n- b\nAfter", "<p><strong>Sources</strong></p>"),
+])
+def test_sources_heading_and_its_list_are_boxed(node_available, markdown, heading):
+    html = _run_markdown_case(markdown)
+
+    assert html.count('<section class="reply-sources">') == 1
+    box = html[html.index('<section class="reply-sources">'):html.index("</section>")]
+    assert box.startswith(f'<section class="reply-sources">{heading}<')
+    assert box.endswith(("</ul>", "</ol>"))
+    assert "After" not in box
+
+
+@pytest.mark.parametrize("markdown", [
+    "## More sources\n- one",
+    "**Sources** are below\n- one",
+    "## Sources\n\nPlain paragraph\n- x",
+    "Sources\n- one",
+])
+def test_other_headings_are_not_boxed(node_available, markdown):
+    assert "reply-sources" not in _run_markdown_case(markdown)
+
+
+# Guard (2026-12-11): a code block may never be dropped. Each shape counts the
+# fences in and the <pre> blocks out, and checks every code line survives with
+# only the list indent removed, on the paths the chat page uses.
+
+def _fence(indent, lang, lines):
+    return "\n".join([f"{indent}```{lang}", *(indent + line if line else "" for line in lines), f"{indent}```"])
+
+
+_CODE = ["docker run --rm \\", "  -v myvolume:/volume:ro alpine tar -czf /backup/v.tar.gz -C /volume ."]
+
+_CODE_BLOCK_SHAPES = {
+    "column 0 outside a list": (f"Intro\n\n{_fence('', 'bash', _CODE)}\n\nAfter", [_CODE]),
+    "column 0 inside a list": (f"1. step\n\n{_fence('', '', _CODE)}\n\n2. next", [_CODE]),
+    "indented 2 under a bullet": (f"- item\n\n{_fence('  ', 'sh', _CODE)}\n\n  - sub\n- next", [_CODE]),
+    "indented 3 under a number": (f"1. step\n\n{_fence('   ', 'bash', _CODE)}\n\n   - sub\n\n2. next", [_CODE]),
+    "indented 4 under a number and a bullet": (
+        f"1. step\n{_fence('    ', 'python', ['print(1)'])}\n2. next\n\n- item\n{_fence('    ', '', ['x = 2'])}\n- last",
+        [["print(1)"], ["x = 2"]]),
+    "blank lines and list or heading lookalikes inside": (
+        f"1. step\n\n{_fence('   ', 'bash', ['a', '', '', '- not a bullet', '1. not a step', '# not a heading'])}\n\n2. next",
+        [["a", "- not a bullet", "1. not a step", "# not a heading"]]),
+    "two fences under one item": (
+        f"1. step\n\n{_fence('   ', 'bash', ['one'])}\n\n   then\n\n{_fence('   ', 'bash', ['two'])}\n\n   - sub\n\n2. next",
+        [["one"], ["two"]]),
+}
+
+_STREAMED = """await (async () => {
+  const { pathToFileURL } = await import('node:url');
+  const { splitFinalized } = await import(pathToFileURL('static/js/streamingSegmenter.js').href);
+  const render = (t) => mod.mdToHtml(mod.squashOutsideCode(t));
+  let html = '', done = 0;
+  for (let n = 1; n <= input.length; n++) {
+    const next = splitFinalized(input.slice(0, n), render, done);
+    if (next > done) { html += render(input.slice(done, next)); done = next; }
+  }
+  return html + render(input.slice(done));
+})()"""
+
+
+@pytest.mark.parametrize("render_expr", [
+    "mod.processWithThinking(input)",  # saved reply (chatRenderer._renderAssistantBody)
+    "mod.mdToHtml(mod.squashOutsideCode(input))",  # finished stream / persona reply
+    _STREAMED,  # frozen stream chunks (streamingRenderer + streamingSegmenter)
+], ids=["saved", "final", "streamed"])
+@pytest.mark.parametrize("shape", list(_CODE_BLOCK_SHAPES))
+def test_code_blocks_in_equal_code_blocks_out(node_available, shape, render_expr):
+    markdown, blocks = _CODE_BLOCK_SHAPES[shape]
+    html = _run_markdown_case(markdown, render_expr)
+
+    assert html.count("<pre>") == len(blocks) == markdown.count("```") // 2
+    assert "```" not in html and "___" not in html
+    for lines in blocks:
+        for line in filter(None, lines):
+            assert line.replace('"', "&quot;") in html, line

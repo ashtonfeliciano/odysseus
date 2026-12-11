@@ -1,0 +1,70 @@
+/* Outline-style assistant replies, dark (Ashton, 2026-12-10: "A dark is fine"; keep today's
+   colours and code boxes, "just add the rest"). Loaded last; scoped to assistant replies.
+   Colours stay as set in 03-agent-chat.css (headings, bold, italics, code, quotes, links,
+   tables, check lists). This file adds only reading font, sizes, weights, spacing, width. */
+
+/* Reply column as wide as the message box below it (.chat-input-bar, max 800px).
+   +30px covers the chat list's scrollbar and padding, so both right edges line up (measured 573-1373px). */
+.chat-history .msg-ai {
+  width: min(800px, calc(100% + 30px));
+  max-width: none;
+  margin-left: 0;
+}
+/* Narrow windows: stay inside the chat column, never past the message box. */
+@media (max-width: 1120px) {
+  .chat-history .msg-ai { width: 100%; }
+}
+.msg-ai .body {
+  font-family: -apple-system, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+}
+.msg-ai .body p { margin: 0 0 0.85em; }
+
+/* Three heading levels told apart by size and weight; body text sits below h3. */
+.msg-ai .body h1, .msg-ai .body h2, .msg-ai .body h3,
+.msg-ai .body h4, .msg-ai .body h5, .msg-ai .body h6 { font-family: inherit; }
+.msg-ai .body h1 { font-size: 30px; font-weight: 700; line-height: 1.2; letter-spacing: -0.015em; margin: 0.3em 0 0.5em; }
+.msg-ai .body h2 { font-size: 24px; font-weight: 650; line-height: 1.25; letter-spacing: -0.01em; margin: 1.6em 0 0.5em; }
+.msg-ai .body h3 { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 1.5em 0 0.45em; }
+.msg-ai .body h4, .msg-ai .body h5, .msg-ai .body h6 { font-size: 17px; font-weight: 600; line-height: 1.35; margin: 1.3em 0 0.4em; }
+.msg-ai .body > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
+
+/* Bold reads heavier, italics slant; their colours come from 03-agent-chat.css. */
+.msg-ai .body strong, .msg-ai .body b { font-weight: 700; }
+.msg-ai .body em, .msg-ai .body i { font-style: italic; }
+
+/* Lists: room for the numbers, sub-points indented under their parent. */
+.msg-ai .body ul, .msg-ai .body ol { padding-left: 1.6em; margin: 0.2em 0 0.9em; }
+.msg-ai .body li { margin: 0.3em 0; padding-left: 0.2em; }
+.msg-ai .body li > ul, .msg-ai .body li > ol { margin: 0.2em 0; }
+
+/* Code boxes keep today's look; only the font is restored, since prose changed font. */
+.msg-ai .body code, .msg-ai .body pre, .msg-ai .body kbd {
+  font-family: var(--font-family, "Fira Code", monospace);
+}
+
+/* The "External operation ..." notes, folded by replyNotesFold.js. */
+.msg-ai .body details.reply-notes { margin-top: 1.6em; font-size: 13px; }
+.msg-ai .body details.reply-notes > summary { cursor: pointer; color: color-mix(in srgb, var(--fg) 60%, transparent); }
+.msg-ai .body details.reply-notes > p { margin: 0.5em 0 0 1em; font-size: 12px; line-height: 1.7; }
+
+/* ==Highlights==: a soft marker behind the text, text colour unchanged. */
+.msg-ai .body mark {
+  background: color-mix(in srgb, var(--accent-warm) 28%, transparent);
+  color: inherit;
+  padding: 0.05em 0.25em;
+  border-radius: 3px;
+}
+
+/* "Sources" / "References" / "Citations" heading plus its list, set apart in a box. */
+.msg-ai .body section.reply-sources {
+  margin: 1.4em 0 0.9em;
+  padding: 0.7em 1em 0.4em;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--panel) 45%, transparent);
+  font-size: 14px;
+}
+.msg-ai .body section.reply-sources > :is(h1, h2, h3, h4, h5, h6, p) { margin: 0 0 0.4em; font-size: 14px; }
+.msg-ai .body section.reply-sources a { text-decoration: underline; text-underline-offset: 2px; }

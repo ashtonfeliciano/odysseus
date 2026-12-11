@@ -925,6 +925,81 @@ function replaceRawSvgBlocks(source, makePlaceholder) {
   return output;
 }
 
+function taskItem(tag, mark, text) {
+  const done = mark.toLowerCase() === 'x';
+  return `<${tag} class="task-item${done ? ' task-done' : ''}"><span class="task-check" aria-hidden="true"></span><span class="task-text">${text}</span>`
+    + (tag === 'li' ? '' : `</${tag}>`);
+}
+
+const olStart = (n) => (n === 1 ? '' : ` start="${n}"`);
+const LIST_LINE = /^([ \t]*)(\d+\.|[-*]) (.*)$/;
+const BLOCK_PLACEHOLDER = /^___(?:CODE|MATH|MERMAID|SVG)_BLOCK_\d+___$/;
+const indentOf = (line) => line.match(/^[ \t]*/)[0].replace(/\t/g, '    ').length;
+
+// One nested list as a single line of HTML. A list item indented 2+ columns
+// deeper than the open item starts a sub-list; an indented non-list line
+// (text or a code block placeholder) stays inside the item above it.
+function nestedListHtml(lines) {
+  const stack = []; // open lists: { indent, tag }; each has an open <li>
+  const close = () => { const { tag } = stack.pop(); return `</li></${tag}>`; };
+  let html = '';
+  for (const line of lines) {
+    const indent = indentOf(line);
+    const m = line.match(LIST_LINE);
+    if (!m) {
+      while (stack.length > 1 && indent <= stack.at(-1).indent) html += close();
+      const text = line.trim();
+      html += BLOCK_PLACEHOLDER.test(text) ? text : `<br>${text}`;
+      continue;
+    }
+    while (stack.length > 1 && indent < stack.at(-1).indent) html += close();
+    const [, , marker, text] = m;
+    const tag = marker.endsWith('.') ? 'ol' : 'ul';
+    const top = stack.at(-1);
+    if (!top || indent >= top.indent + 2) {
+      html += `<${tag}${tag === 'ol' ? olStart(parseInt(marker, 10)) : ''}>`;
+      stack.push({ indent, tag });
+    } else {
+      html += '</li>';
+      if (top.tag !== tag) { html += `</${top.tag}><${tag}>`; top.tag = tag; }
+    }
+    const task = tag === 'ul' && text.match(/^\[([ xX])\] (.*)$/);
+    html += task ? taskItem('li', task[1], task[2]) : `<li>${text}`;
+  }
+  while (stack.length) html += close();
+  return html;
+}
+
+// Finds lists that start at column 0 and carry indented lines (sub-points or
+// blocks, blank lines allowed before them) and renders each as a nested list.
+// Lists with no indented line are left untouched for the flat-list passes.
+function nestIndentedLists(s) {
+  const lines = s.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i++) {
+    const first = lines[i].match(LIST_LINE);
+    if (!first || first[1]) { out.push(lines[i]); continue; }
+    const ordered = first[2].endsWith('.');
+    let end = i + 1;
+    let nested = false;
+    while (end < lines.length) {
+      let next = end;
+      while (next < lines.length && !lines[next].trim()) next++;
+      if (next === lines.length) break;
+      const item = lines[next].match(LIST_LINE);
+      const indented = indentOf(lines[next]) >= 2;
+      const sameList = item && !item[1] && item[2].endsWith('.') === ordered;
+      if (!indented && !(next === end ? item : sameList)) break;
+      nested ||= indented;
+      end = next + 1;
+    }
+    if (!nested) { out.push(lines[i]); continue; }
+    out.push(nestedListHtml(lines.slice(i, end).filter((l) => l.trim())));
+    i = end - 1;
+  }
+  return out.join('\n');
+}
+
 export function mdToHtml(src, opts) {
   const allowedHtmlBlocks = [];
   const codeBlocks = [];
@@ -938,7 +1013,10 @@ export function mdToHtml(src, opts) {
   // ___ALLOWED_HTML_0___) can leak into quoted HTML/JS samples, because the
   // placeholder gets captured as literal code content and never restored inside
   // the final <pre><code> block.
-  s = s.replace(/```(\w+)?\n([\s\S]*?)```/g, (_, lang, code) => {
+  // A fence indented under a list item loses that indent in its code and keeps
+  // it on the placeholder, so the list pass can nest the block in the item.
+  s = s.replace(/(?:(?<=^|\n)([ \t]+))?```(\w+)?\n([\s\S]*?)```/g, (_, indent = '', lang, rawCode) => {
+    const code = indent ? rawCode.replace(new RegExp(`^${indent}`, 'gm'), '') : rawCode;
     const cleaned = code
       .replace(/\r\n/g, '\n')
       .replace(/[ \t]+$/gm, '')
@@ -952,7 +1030,7 @@ export function mdToHtml(src, opts) {
     if (lang && lang.toLowerCase() === 'svg') {
       const placeholder = `___SVG_BLOCK_${svgBlocks.length}___`;
       svgBlocks.push(renderSvgSandbox(cleaned));
-      return placeholder;
+      return indent + placeholder;
     }
 
     // Mermaid diagrams: render as diagram instead of code block
@@ -961,7 +1039,7 @@ export function mdToHtml(src, opts) {
       const raw = cleaned.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
       const placeholder = `___MERMAID_BLOCK_${mermaidBlocks.length}___`;
       mermaidBlocks.push(`<div class="mermaid-container"><pre class="mermaid" id="${mermaidId}">${escapeHtml(raw)}</pre></div>`);
-      return placeholder;
+      return indent + placeholder;
     }
 
     const escaped = cleaned.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
@@ -975,7 +1053,7 @@ export function mdToHtml(src, opts) {
     const editBtn = `<button type="button" class="edit-code" title="Edit"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></svg></button>`;
     codeBlocks.push(`<pre><code${langClass} data-lang="${lang || ''}">${escapeHtml(escaped)}</code>${runBtn}${editBtn}<button type="button" class="copy-code" data-code="${escapeHtml(escaped)}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></pre>`);
 
-    return placeholder;
+    return indent + placeholder;
   });
 
   // Extract inline code spans before the link/autolink/HTML passes, mirroring
@@ -1179,9 +1257,16 @@ export function mdToHtml(src, opts) {
   // Horizontal rules (must come before bold/italic to avoid * conflicts)
   s = s.replace(/^(?:---|\*\*\*|___)\s*$/gm, '<hr>');
 
+  // Lists with indented sub-points or indented blocks become nested lists here,
+  // before the `* ` bullets can be read as italics; flat lists are left alone.
+  s = nestIndentedLists(s);
+
   // Bold, italic, strikethrough
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>').replace(/\*([^*]+)\*/g, '<em>$1</em>');
   s = s.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  // ==highlight==, never `a == b` or `x==y`: no space just inside either pair
+  // of ==, no letter or digit just outside it.
+  s = s.replace(/(?<![=\w])==(?=[^\s=])([^=\n]*?[^\s=])==(?![=\w])/g, '<mark>$1</mark>');
 
   // Headers
   s = s.replace(/^###### (.*)$/gm, '<h6>$1</h6>')
@@ -1192,17 +1277,18 @@ export function mdToHtml(src, opts) {
        .replace(/^# (.*)$/gm, '<h1>$1</h1>');
 
   // Ordered lists (1. 2. 3. etc.)
-  s = s.replace(/^(\d+)\. (.*)$/gm, '<oli>$2</oli>');
-  s = s.replace(/(?:^|\n)(<oli>[\s\S]*?)(?=\n(?!<oli>)|$)/g, m => `<ol>${m.trim().replace(/<\/?oli>/g, (t) => t === '<oli>' ? '<li>' : '</li>')}</ol>`);
+  // A list that resumes after a break (e.g. a code block) keeps its number.
+  s = s.replace(/^(\d+)\. (.*)$/gm, '<oli n="$1">$2</oli>');
+  s = s.replace(/(?:^|\n)(<oli\b[\s\S]*?)(?=\n(?!<oli\b)|$)/g, m => {
+    const n = Number(m.match(/<oli n="(\d+)">/)[1]);
+    return `<ol${olStart(n)}>${m.trim().replace(/<oli n="\d+">|<\/oli>/g, (t) => t === '</oli>' ? '</li>' : '<li>')}</ol>`;
+  });
 
   // GitHub-style task lists (- [ ] / - [x]) → checkbox items. Must run before
   // the generic unordered-list rule so the "- " prefix isn't consumed first.
   // Emits <uli> (with a class) so the unordered-list wrapper below treats it
   // as a list item. Used by plan mode: plan + progress render as a checklist.
-  s = s.replace(/^(?:- |\* )\[([ xX])\] (.*)$/gm, (_m, mark, text) => {
-    const done = mark.toLowerCase() === 'x';
-    return `<uli class="task-item${done ? ' task-done' : ''}"><span class="task-check" aria-hidden="true"></span><span class="task-text">${text}</span></uli>`;
-  });
+  s = s.replace(/^(?:- |\* )\[([ xX])\] (.*)$/gm, (_m, mark, text) => taskItem('uli', mark, text));
 
   // Unordered lists. <uli> may carry attributes (task-item class), so the
   // wrapper preserves them when converting <uli ...> → <li ...>.
@@ -1216,7 +1302,7 @@ export function mdToHtml(src, opts) {
     `<blockquote>${m.trim().replace(/<\/?bq>/g, (t) => t === '<bq>' ? '<p>' : '</p>')}</blockquote>`);
 
   // Paragraphs - but NOT for code block placeholders or allowed HTML
-  s = s.replace(/^(?!<h\d|<ul>|<ol>|<li|<oli>|<\/li>|<pre>|<blockquote>|<bq>|<hr>|___CODE_BLOCK_|___ALLOWED_HTML_|___MATH_BLOCK_|___MERMAID_BLOCK_|___SVG_BLOCK_)([^\n]+)$/gm, '<p>$1</p>');
+  s = s.replace(/^(?!<h\d|<ul>|<ol\b|<li|<oli\b|<\/li>|<pre>|<blockquote>|<bq>|<hr>|___CODE_BLOCK_|___ALLOWED_HTML_|___MATH_BLOCK_|___MERMAID_BLOCK_|___SVG_BLOCK_)([^\n]+)$/gm, '<p>$1</p>');
 
   // Line breaks within paragraphs
   s = s.replace(/<p>([\s\S]*?)<\/p>/g, (match, content) => {
@@ -1227,6 +1313,13 @@ export function mdToHtml(src, opts) {
 
   // Remove empty paragraphs
   s = s.replace(/<p><\/p>/g, '');
+
+  // A "Sources" / "References" / "Citations" heading or bold-only line and the
+  // list right under it go in one box. A list is its opening line plus the
+  // <li> lines after it, up to its last close tag (nested lists sit on one line).
+  s = s.replace(
+    /(<(h[1-6])>(?:Sources|References|Citations):?<\/\2>|<p><strong>(?:Sources|References|Citations):?<\/strong>:?<\/p>)\n+(<[uo]l\b[^\n]*(?:\n<li\b[^\n]*)*<\/[uo]l>)/gi,
+    '<section class="reply-sources">$1$3</section>');
 
   // Every restore below passes a function replacer rather than the block string
   // itself. With a string replacement, `String.replace` reads `$&`, `` $` ``,

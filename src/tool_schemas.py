@@ -968,7 +968,7 @@ FUNCTION_TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "ckb_preflight",
-            "description": "Required read-only preflight before non-trivial CKB work. Reads C:\\CKB\\AGENTS.md, C:\\CKB\\index.md, every AGENTS.md in each target path's DOX chain, and relevant files under C:\\CKB\\📦 Lessons_learned. Stops safely if a required file is unavailable.",
+            "description": "Required read-only preflight before non-trivial CKB work. Reads C:\\CKB\\AGENTS.md, C:\\CKB\\index.md, every AGENTS.md in each target path's DOX chain, and relevant files under C:\\CKB\\Lessons_learned. Stops safely if a required file is unavailable.",
             "parameters": {
                 "type": "object",
                 "properties": {

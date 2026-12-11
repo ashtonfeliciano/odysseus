@@ -450,6 +450,66 @@ def test_save_assistant_response_incognito_does_not_mutate_session_history():
     assert sess.history == []
 
 
+# Shape of the live reply that lost its commands on reload (2026-12-11): a
+# chat-mode answer with ```bash fences indented under numbered steps.
+_SHOWN_BASH_REPLY = (
+    "1. **Find the volume name** with `docker volume ls`, then run:\n\n"
+    "   ```bash\n"
+    "   docker run --rm \\\n"
+    "     -v myvolume:/volume:ro \\\n"
+    "     alpine tar -czf /backup/myvolume.tar.gz -C /volume .\n"
+    "   ```\n\n"
+    "   - `--rm` deletes the helper container when it exits.\n\n"
+    "2. **Stop anything writing to it first**."
+)
+
+
+def _saved_content(monkeypatch, full_response, metrics):
+    import core.database
+    monkeypatch.setattr(core.database, "update_session_last_accessed", lambda *_a, **_k: None)
+    monkeypatch.setattr(chat_helpers, "_append_sft_trace_record", lambda **_k: None)
+    sess = _FakeSession("selected-model")
+    save_assistant_response(
+        sess, SimpleNamespace(save_sessions=lambda: None), "s1", full_response, metrics,
+    )
+    return sess.history[-1].content
+
+
+@pytest.mark.parametrize("tool_events", [
+    [],
+    # No fence can start this MCP tool, so the fences are still examples.
+    [{"tool": "mcp__gbrain01__search"}],
+], ids=["no tool", "mcp tool only"])
+def test_save_assistant_response_keeps_shown_code_fences_when_no_fence_tool_ran(monkeypatch, tool_events):
+    content = _saved_content(monkeypatch, _SHOWN_BASH_REPLY, {"model": "m", "tool_events": tool_events})
+
+    assert content.count("```") == 2
+    assert "alpine tar -czf /backup/myvolume.tar.gz -C /volume ." in content
+
+
+@pytest.mark.parametrize("fence, tool", [
+    ("```bash\nls /tmp\n```", "bash"),
+    # A built-in email tool runs under its MCP name.
+    ('```read_email\n{"id": "7"}\n```', "mcp__email__read_email"),
+    # A request-declared tool is started by a fence that names it.
+    ('```bash\nlookup_order\n{"id": 7}\n```', "Lookup_Order"),
+], ids=["bash", "email tool", "declared tool"])
+def test_save_assistant_response_still_strips_fences_that_ran_as_tools(monkeypatch, fence, tool):
+    content = _saved_content(
+        monkeypatch, f"Checking.\n\n{fence}\n\nDone.",
+        {"model": "m", "tool_events": [{"tool": tool}]},
+    )
+
+    assert content == "Checking.\n\nDone."
+
+
+def test_save_assistant_response_strips_tool_markup_when_tool_events_is_not_a_list(monkeypatch):
+    markup = '<tool_call><invoke name="bash"><parameter name="command">ls</parameter></invoke></tool_call>'
+    content = _saved_content(monkeypatch, f"Checking.\n\n{markup}\n\nDone.", {"model": "m", "tool_events": 5})
+
+    assert content == "Checking.\n\nDone."
+
+
 def test_add_user_message_incognito_does_not_mutate_session_history():
     sess = _FakeSession("selected-model")
     chat_handler = SimpleNamespace(update_session_name_if_needed=lambda *_args, **_kwargs: None)

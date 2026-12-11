@@ -8448,7 +8448,7 @@ def _agent_route_tool_mode(
 
     model_supports_tools = any(kw in model_lc for kw in (
         "gpt-4", "gpt-5", "gpt-o", "claude", "gemini", "gemma",
-        "qwen3", "qwen35", "qwen2.5", "mixtral", "mistral", "llama-3.1", "llama-3.2",
+        "qwen3", "qwen35", "qwen4", "qwen2.5", "mixtral", "mistral", "llama-3.1", "llama-3.2",
         "llama-3.3", "llama-4", "llama3.1", "llama3.2", "llama3.3", "llama4",
         "minimax", "kimi", "yi-", "phi-3", "phi-4", "command-r",
         "glm-4", "internlm", "hermes", "deepseek-v", "deepseek-chat",
@@ -14641,6 +14641,10 @@ def _build_system_prompt(
             agent_prompt = _ckb_policy + "\n\n" + agent_prompt
     except Exception:
         logger.exception("CKB policy prompt injection failed")
+        # fail CLOSED (CKB_Overhaul C4): a raised injection must never leave the request
+        # running without the boot contract - say so and tell the agent to stop.
+        agent_prompt = ("- BOOT CONTRACT BROKEN - policy prompt injection raised. "
+                        "Stop before non-trivial CKB work and report it.\n\n") + agent_prompt
 
     # Document context is kept as a SEPARATE message (not merged into the tool
     # prompt) so the context trimmer doesn't destroy it when truncating the

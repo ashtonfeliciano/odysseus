@@ -1702,9 +1702,24 @@ def save_assistant_response(
     # The streaming route may have forwarded textual DSML/XML tool calls as
     # deltas before the agent loop parsed them. Strip them again at the
     # persistence boundary so raw tool markup cannot survive in history.
+    # Only fences tagged with a built-in tool name (TOOL_TAGS) are stripped here.
+    # Such a fence can only have run when this turn ran a built-in tool (the
+    # email tools are recorded as mcp__email__<name>) or a request-declared tool
+    # that a bash/python fence named. Otherwise every fence is a code example
+    # the reply showed, so keep it (stripping it made shown commands vanish on
+    # reload, 2026-12-11).
     try:
         from src.tool_parsing import strip_tool_blocks
-        full_response = strip_tool_blocks(str(full_response or "")).strip()
+        from src.tool_types import TOOL_TAGS
+        text = str(full_response or "")
+        events = md.get("tool_events")
+        fence_tool_ran = any(
+            isinstance(event, dict)
+            and (tool := str(event.get("tool") or ""))
+            and (tool.rsplit("__", 1)[-1] in TOOL_TAGS or tool.lower() in text.lower())
+            for event in (events if isinstance(events, list) else [])
+        )
+        full_response = strip_tool_blocks(text, skip_fenced=not fence_tool_ran).strip()
     except Exception:
         full_response = str(full_response or "")
     full_response = clean_repeated_assistant_content(full_response)
