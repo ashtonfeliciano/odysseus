@@ -1,0 +1,74 @@
+/* Notion-style assistant replies, dark (Ashton's pick "A dark is fine", 2026-12-10).
+   Scope: the text inside assistant replies only (.msg-ai .body). Loaded last, so it
+   overrides the code-colour heading and bold rules in 03-agent-chat.css (lines 109-170).
+   No web fonts: system font stack for prose, the existing monospace for code. */
+.msg-ai .body {
+  font-family: -apple-system, "Segoe UI", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: 16px;
+  line-height: 1.6;
+  max-width: 720px;
+  color: var(--fg, #f5f4f0);
+}
+.msg-ai .body p { margin: 0 0 0.85em; }
+
+.msg-ai .body h1, .msg-ai .body h2, .msg-ai .body h3,
+.msg-ai .body h4, .msg-ai .body h5, .msg-ai .body h6 {
+  color: var(--fg, #f5f4f0);
+  font-family: inherit;
+  border: 0;
+}
+.msg-ai .body h1 { font-size: 30px; font-weight: 700; line-height: 1.2; letter-spacing: -0.015em; margin: 0.3em 0 0.5em; }
+.msg-ai .body h2 { font-size: 24px; font-weight: 650; line-height: 1.25; letter-spacing: -0.01em; margin: 1.6em 0 0.5em; }
+.msg-ai .body h3 { font-size: 20px; font-weight: 600; line-height: 1.3; margin: 1.5em 0 0.45em; }
+.msg-ai .body h4, .msg-ai .body h5, .msg-ai .body h6 { font-size: 17px; font-weight: 600; line-height: 1.35; margin: 1.3em 0 0.4em; }
+.msg-ai .body > :is(h1, h2, h3, h4, h5, h6):first-child { margin-top: 0; }
+
+/* Bold and italic read as weight and slant, in the normal text colour. */
+.msg-ai .body strong, .msg-ai .body b,
+.msg-ai .body strong em, .msg-ai .body em strong { color: inherit; font-weight: 700; }
+.msg-ai .body em, .msg-ai .body i { color: inherit; font-style: italic; }
+
+.msg-ai .body ul, .msg-ai .body ol { padding-left: 1.6em; margin: 0.2em 0 0.9em; }
+.msg-ai .body li { margin: 0.3em 0; padding-left: 0.2em; }
+.msg-ai .body li::marker { color: var(--color-muted, #a3a29c); }
+.msg-ai .body li > ul, .msg-ai .body li > ol { margin: 0.2em 0; }
+
+/* A "> " line is the callout: soft fill, thin accent edge. */
+.msg-ai .body blockquote {
+  margin: 1.2em 0;
+  padding: 0.75em 1.1em;
+  background: var(--panel, #30302e);
+  border-left: 3px solid var(--red, #c6613f);
+  border-radius: 0 6px 6px 0;
+  color: inherit;
+  font-style: normal;
+}
+.msg-ai .body blockquote > :last-child { margin-bottom: 0; }
+
+.msg-ai .body hr { border: 0; border-top: 1px solid var(--border, #4a4a47); margin: 1.8em 0; }
+
+.msg-ai .body table { border-collapse: collapse; margin: 0.8em 0 1em; font-size: 14.5px; }
+.msg-ai .body th, .msg-ai .body td { text-align: left; padding: 8px 12px; border: 1px solid var(--border, #4a4a47); vertical-align: top; }
+.msg-ai .body th { font-weight: 600; font-size: 13px; color: var(--color-muted, #a3a29c); background: rgba(255, 255, 255, 0.03); }
+
+/* Code font only for code. */
+.msg-ai .body code, .msg-ai .body pre, .msg-ai .body kbd {
+  font-family: ui-monospace, "Cascadia Code", "Fira Code", Consolas, monospace;
+}
+.msg-ai .body :not(pre) > code {
+  font-size: 0.86em;
+  padding: 0.12em 0.38em;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.07);
+  color: #e9a98f;
+}
+.msg-ai .body pre { font-size: 14px; line-height: 1.6; }
+
+/* The "External operation ..." notes, folded by replyNotesFold.js. */
+.msg-ai .body details.reply-notes { margin-top: 1.6em; font-size: 13px; color: var(--color-muted, #a3a29c); }
+.msg-ai .body details.reply-notes > summary { cursor: pointer; }
+.msg-ai .body details.reply-notes > p {
+  margin: 0.5em 0 0 1em;
+  font-size: 12px;
+  line-height: 1.7;
+}
