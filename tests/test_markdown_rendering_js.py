@@ -628,6 +628,8 @@ def test_highlight_renders_as_escaped_mark(node_available):
     "```\n==block==\n```",
     "a === b === c",
     "== spaced ==",
+    "x==y== z",  # a letter just before the opening pair
+    "a == b== c",  # a space just inside the opening pair
 ])
 def test_highlight_ignores_operators_and_code(node_available, markdown):
     assert "<mark>" not in _run_markdown_case(markdown)
