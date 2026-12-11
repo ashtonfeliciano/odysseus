@@ -491,12 +491,21 @@ def test_save_assistant_response_keeps_shown_code_fences_when_no_fence_tool_ran(
     ("```bash\nls /tmp\n```", "bash"),
     # A built-in email tool runs under its MCP name.
     ('```read_email\n{"id": "7"}\n```', "mcp__email__read_email"),
-], ids=["bash", "email tool"])
+    # A request-declared tool is started by a fence that names it.
+    ('```bash\nlookup_order\n{"id": 7}\n```', "Lookup_Order"),
+], ids=["bash", "email tool", "declared tool"])
 def test_save_assistant_response_still_strips_fences_that_ran_as_tools(monkeypatch, fence, tool):
     content = _saved_content(
         monkeypatch, f"Checking.\n\n{fence}\n\nDone.",
         {"model": "m", "tool_events": [{"tool": tool}]},
     )
+
+    assert content == "Checking.\n\nDone."
+
+
+def test_save_assistant_response_strips_tool_markup_when_tool_events_is_not_a_list(monkeypatch):
+    markup = '<tool_call><invoke name="bash"><parameter name="command">ls</parameter></invoke></tool_call>'
+    content = _saved_content(monkeypatch, f"Checking.\n\n{markup}\n\nDone.", {"model": "m", "tool_events": 5})
 
     assert content == "Checking.\n\nDone."
 

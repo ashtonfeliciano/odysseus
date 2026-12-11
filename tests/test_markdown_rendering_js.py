@@ -569,6 +569,11 @@ def test_numbered_list_resuming_after_a_break_keeps_its_number(node_available):
     assert "<p><ol" not in html
 
 
+def test_numbered_list_that_starts_past_1_keeps_its_number(node_available):
+    # As in standard Markdown; the renderer before look 3 (60fb61c8) showed this list as 1, 2.
+    assert _run_markdown_case("2. b\n3. c") == '<ol start="2"><li>b</li>\n<li>c</li></ol>'
+
+
 def test_indented_sub_points_nest_three_levels_deep(node_available):
     html = _run_markdown_case("- a\n  - b\n    - c\n      - d\n- e")
 
