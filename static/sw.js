@@ -62,6 +62,7 @@ const PRECACHE = [
   '/static/css/documents-gallery-editor.css?v=20261021confirmalign1',
   '/static/css/email-calendar-notes-tasks.css?v=20261021confirmalign1',
   '/static/css/cookbook-research-memory-settings.css?v=20261021confirmalign1',
+  '/static/css/99-reply-notion.css?v=20261021confirmalign1',
   '/static/app.js?v=20261021confirmalign1',
   '/static/js/storage.js',
   '/static/js/appConfig.js',

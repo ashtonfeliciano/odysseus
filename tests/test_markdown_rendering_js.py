@@ -541,3 +541,119 @@ def test_dotted_python_import_paths_are_not_autolinked(node_available):
     assert 'href="https://imblearn.com' not in html
     assert 'href="https://sklearn.me' not in html
     assert 'href="https://example.com/docs"' in html
+
+
+# Reply look 3 (2026-12-11): highlights, nested sub-points, sources box.
+
+_TASK_CHECK = '<span class="task-check" aria-hidden="true"></span>'
+
+
+@pytest.mark.parametrize("markdown, expected", [
+    # Exact output of the renderer before nested lists were added (60fb61c8).
+    ("Steps:\n\n1. First\n2. Second\n3. Third\n\nAfter",
+     "<p>Steps:</p>\n<ol><li>First</li>\n<li>Second</li>\n<li>Third</li></ol>\n\n<p>After</p>"),
+    ("- one\n- two\n- three", "<ul><li>one</li>\n<li>two</li>\n<li>three</li></ul>"),
+    ("- [x] done\n- [ ] open\n- plain",
+     f'<ul><li class="task-item task-done">{_TASK_CHECK}<span class="task-text">done</span></li>\n'
+     f'<li class="task-item">{_TASK_CHECK}<span class="task-text">open</span></li>\n<li>plain</li></ul>'),
+])
+def test_flat_list_output_is_unchanged(node_available, markdown, expected):
+    assert _run_markdown_case(markdown) == expected
+
+
+def test_numbered_list_resuming_after_a_break_keeps_its_number(node_available):
+    html = _run_markdown_case("1. a\n\n```\ncode\n```\n\n2. b")
+
+    assert html.startswith("<ol><li>a</li></ol>")
+    assert '<ol start="2"><li>b</li></ol>' in html
+    assert "<p><ol" not in html
+
+
+def test_indented_sub_points_nest_three_levels_deep(node_available):
+    html = _run_markdown_case("- a\n  - b\n    - c\n      - d\n- e")
+
+    assert html == "<ul><li>a<ul><li>b<ul><li>c<ul><li>d</li></ul></li></ul></li></ul></li><li>e</li></ul>"
+
+
+def test_numbered_list_with_tab_indented_bullets_nests(node_available):
+    html = _run_markdown_case("1. one\n\t- tab sub\n2. two")
+
+    assert html == "<ol><li>one<ul><li>tab sub</li></ul></li><li>two</li></ol>"
+
+
+def test_nested_check_list_items_keep_the_task_markup(node_available):
+    html = _run_markdown_case("- [ ] top\n  - [x] sub done\n  * star sub")
+
+    assert html == (
+        f'<ul><li class="task-item">{_TASK_CHECK}<span class="task-text">top</span>'
+        f'<ul><li class="task-item task-done">{_TASK_CHECK}<span class="task-text">sub done</span></li>'
+        "<li>star sub</li></ul></li></ul>"
+    )
+
+
+def test_indented_code_block_and_bullets_stay_inside_their_numbered_step(node_available):
+    # Seen in the live app 2026-12-11: the bullets showed as raw dashes and step 2 showed as 1.
+    html = _run_markdown_case(
+        "1. **Find the volume name** with `docker volume ls`, then run a temporary container:\n\n"
+        "   ```bash\n"
+        "   docker run --rm \\\n"
+        "     -v myvolume:/volume:ro \\\n"
+        "     alpine tar -czf /backup/myvolume.tar.gz -C /volume .\n"
+        "   ```\n\n"
+        "   - `--rm` deletes the helper container when it exits.\n"
+        "   - `-v myvolume:/volume` attaches the named volume.\n\n"
+        "2. **Stop anything writing to it first** if the data can change mid-copy."
+    )
+
+    assert html.startswith("<ol><li><strong>Find the volume name</strong> with <code>docker volume ls</code>")
+    assert html.count("<ol>") == 1 and html.endswith("</li></ol>")
+    step1 = html[:html.index("<li><strong>Stop anything")]
+    assert '<pre><code class="language-bash" data-lang="bash">docker run --rm \\\n  -v myvolume' in step1
+    assert "<ul><li><code>--rm</code> deletes the helper container when it exits.</li>" in step1
+    assert "<p>" not in html and "- <code>" not in html
+
+
+def test_highlight_renders_as_escaped_mark(node_available):
+    html = _run_markdown_case("Use ==this part== now and ==<b>bold</b>== too.")
+
+    assert "<mark>this part</mark>" in html
+    assert "<mark>&lt;b&gt;bold&lt;/b&gt;</mark>" in html
+    assert "<b>" not in html
+
+
+@pytest.mark.parametrize("markdown", [
+    "if a == b == c then",
+    "compare x==y and z==w",
+    "use `==code==` here",
+    "```\n==block==\n```",
+    "a === b === c",
+    "== spaced ==",
+])
+def test_highlight_ignores_operators_and_code(node_available, markdown):
+    assert "<mark>" not in _run_markdown_case(markdown)
+
+
+@pytest.mark.parametrize("markdown, heading", [
+    ("## Sources\n\n- [A](https://a.example.com)\n- [B](https://b.example.com)\n\nAfter text", "<h2>Sources</h2>"),
+    ("**References:**\n1. [A](https://a.example.com)\n   - note\n2. B\n\nAfter", "<p><strong>References:</strong></p>"),
+    ("### citations\n- one", "<h3>citations</h3>"),
+    ("**Sources**\n- a\n- b\nAfter", "<p><strong>Sources</strong></p>"),
+])
+def test_sources_heading_and_its_list_are_boxed(node_available, markdown, heading):
+    html = _run_markdown_case(markdown)
+
+    assert html.count('<section class="reply-sources">') == 1
+    box = html[html.index('<section class="reply-sources">'):html.index("</section>")]
+    assert box.startswith(f'<section class="reply-sources">{heading}<')
+    assert box.endswith(("</ul>", "</ol>"))
+    assert "After" not in box
+
+
+@pytest.mark.parametrize("markdown", [
+    "## More sources\n- one",
+    "**Sources** are below\n- one",
+    "## Sources\n\nPlain paragraph\n- x",
+    "Sources\n- one",
+])
+def test_other_headings_are_not_boxed(node_available, markdown):
+    assert "reply-sources" not in _run_markdown_case(markdown)

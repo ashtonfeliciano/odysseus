@@ -11,7 +11,7 @@
   margin-left: 0;
 }
 /* Narrow windows: stay inside the chat column, never past the message box. */
-@media (max-width: 1100px) {
+@media (max-width: 1120px) {
   .chat-history .msg-ai { width: 100%; }
 }
 .msg-ai .body {
@@ -45,6 +45,26 @@
 }
 
 /* The "External operation ..." notes, folded by replyNotesFold.js. */
-.msg-ai .body details.reply-notes { margin-top: 1.6em; font-size: 13px; color: color-mix(in srgb, var(--fg) 60%, transparent); }
-.msg-ai .body details.reply-notes > summary { cursor: pointer; }
+.msg-ai .body details.reply-notes { margin-top: 1.6em; font-size: 13px; }
+.msg-ai .body details.reply-notes > summary { cursor: pointer; color: color-mix(in srgb, var(--fg) 60%, transparent); }
 .msg-ai .body details.reply-notes > p { margin: 0.5em 0 0 1em; font-size: 12px; line-height: 1.7; }
+
+/* ==Highlights==: a soft marker behind the text, text colour unchanged. */
+.msg-ai .body mark {
+  background: color-mix(in srgb, var(--accent-warm) 28%, transparent);
+  color: inherit;
+  padding: 0.05em 0.25em;
+  border-radius: 3px;
+}
+
+/* "Sources" / "References" / "Citations" heading plus its list, set apart in a box. */
+.msg-ai .body section.reply-sources {
+  margin: 1.4em 0 0.9em;
+  padding: 0.7em 1em 0.4em;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--panel) 45%, transparent);
+  font-size: 14px;
+}
+.msg-ai .body section.reply-sources > :is(h1, h2, h3, h4, h5, h6, p) { margin: 0 0 0.4em; font-size: 14px; }
+.msg-ai .body section.reply-sources a { text-decoration: underline; text-underline-offset: 2px; }
