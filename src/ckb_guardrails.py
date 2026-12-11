@@ -22,31 +22,143 @@ _DEFAULT_CKB_ROOT = Path(r"C:\CKB") if os.name == "nt" else Path("/root/CKB")
 CKB_ROOT = Path(os.getenv("CKB_ROOT", str(_DEFAULT_CKB_ROOT)))
 APPROVAL_TTL_SECONDS = 30 * 60
 
-APPROVAL_GATED_GBRAIN_TOOLS = frozenset({
-    "delete_page",
-    "purge_deleted_pages",
-    "remove_tag",
-    "remove_link",
-    "revert_version",
-    "sync_brain",
-    "put_raw_data",
-    "file_upload",
-    "submit_job",
-    "submit_agent",
-    "cancel_job",
-    "retry_job",
-    "pause_job",
-    "resume_job",
-    "replay_job",
-    "send_job_message",
-    "sources_add",
-    "sources_remove",
-    "forget_fact",
-    "code_traversal_cache_clear",
-    "schema_apply_mutations",
-    "run_onboard",
-    "run_skillopt",
+# GBrain operations that only read, taken from GBrain's own `mutating` flag
+# (src/core/operations.ts, GBrain 0.60.826.0, read 2026-12-10). Every other GBrain
+# tool, including any tool GBrain adds later, needs an admin account and a one-time
+# approval card. Left out on purpose although GBrain marks them non-mutating:
+# reveal_secret (shows secrets), reload_schema_pack, run_doctor, search_tune, and
+# file_url, storage_get, get_raw_data (can hand out file links or raw stored data).
+GBRAIN_READ_ONLY_TOOLS = frozenset({
+    "advisor",
+    "agent_policy",
+    "assemble_evidence",
+    "at_risk",
+    "cache_stats",
+    "capabilities",
+    "check_claims",
+    "chronicle_day",
+    "chronicle_last_seen",
+    "chronicle_on_this_day",
+    "chronicle_since",
+    "code_blast",
+    "code_callees",
+    "code_callers",
+    "code_def",
+    "code_flow",
+    "code_refs",
+    "connectors_status",
+    "context_pack",
+    "delta",
+    "entity",
+    "entity_identity_list",
+    "entity_timeline",
+    "extraction_pending",
+    "fetch",
+    "file_list",
+    "file_verify",
+    "find_anomalies",
+    "find_conflicts",
+    "find_contradictions",
+    "find_experts",
+    "find_orphans",
+    "find_pages",
+    "find_trajectory",
+    "get_action",
+    "get_active_schema_pack",
+    "get_agent_job",
+    "get_backlinks",
+    "get_brain_health",
+    "get_brain_identity",
+    "get_calibration_profile",
+    "get_chunks",
+    "get_health",
+    "get_ingest_log",
+    "get_job",
+    "get_job_progress",
+    "get_job_stats",
+    "get_links",
+    "get_memory_settings",
+    "get_page",
+    "get_page_upload",
+    "get_recent_salience",
+    "get_recent_transcripts",
+    "get_skill",
+    "get_skill_asset",
+    "get_skill_policy",
+    "get_skill_retention",
+    "get_stats",
+    "get_status_snapshot",
+    "get_tags",
+    "get_timeline",
+    "get_usage",
+    "get_versions",
+    "get_write_attribution",
+    "get_write_request",
+    "household_due",
+    "known_names",
+    "learned",
+    "ledger",
+    "ledger_entries",
+    "list_brain_skillpack",
+    "list_jobs",
+    "list_link_sources",
+    "list_page_purges",
+    "list_pages",
+    "list_schema_packs",
+    "list_skills",
+    "list_watches",
+    "list_write_conflicts",
+    "list_write_requests",
+    "memory_recall",
+    "onboarding_status",
+    "ontology_conflicts",
+    "ontology_dimensions",
+    "ontology_get",
+    "open_loops",
+    "policy_check",
+    "policy_snapshot",
+    "propose_jobs",
+    "quarantine_list",
+    "query",
+    "questions_list",
+    "questions_status",
+    "rank_entities",
+    "recall",
+    "resolve_slugs",
+    "schema_explain_type",
+    "schema_graph",
+    "schema_lint",
+    "schema_review_orphans",
+    "schema_stats",
+    "search",
+    "search_by_image",
+    "search_exact",
+    "search_modes",
+    "search_stats",
+    "sources_inspect",
+    "sources_list",
+    "sources_resolve_path",
+    "sources_status",
+    "storage_find",
+    "storage_list",
+    "synthesize",
+    "takes_calibration",
+    "takes_list",
+    "takes_scorecard",
+    "takes_search",
+    "traverse_graph",
+    "volunteer_chronicle",
+    "volunteer_context",
+    "wait_job",
+    "wanted_pages",
+    "whoami",
+    "whois",
 })
+
+
+def gbrain_tool_needs_approval(tool_name: str) -> bool:
+    """Default deny: only GBrain's own read-only operations run without a card."""
+    return tool_name not in GBRAIN_READ_ONLY_TOOLS
 
 _TOOL_IMPACTS = {
     "delete_page": "Marks or removes a knowledge page.",
@@ -471,7 +583,7 @@ def fork_request_tools(owner: Optional[str]) -> set[str]:
         tools: set[str] = {"ckb_preflight"} if is_admin else set()
         manager = _mcp_manager()
         for name in _server_tool_names(manager, "gbrain01"):
-            if name in APPROVAL_GATED_GBRAIN_TOOLS and not is_admin:
+            if gbrain_tool_needs_approval(name) and not is_admin:
                 continue
             tools.add(f"mcp__gbrain01__{name}")
         if is_admin:
@@ -580,7 +692,7 @@ def _gated_call(qualified_tool: str, args: Dict[str, Any]) -> Optional[Dict[str,
     """Describe a fork-gated write call, or None for a call needing no card."""
     tool_name = _gbrain_tool_name(qualified_tool)
     if tool_name is not None:
-        if tool_name not in APPROVAL_GATED_GBRAIN_TOOLS:
+        if not gbrain_tool_needs_approval(tool_name):
             return None
         return {
             "kind": "gbrain",
@@ -615,7 +727,7 @@ def _preconditions(
     """Refusal for a fork MCP call that can never run, else None."""
     tool_name = _gbrain_tool_name(qualified_tool)
     if tool_name is not None:
-        if tool_name not in APPROVAL_GATED_GBRAIN_TOOLS:
+        if not gbrain_tool_needs_approval(tool_name):
             return None
         # Write / destructive GBrain tool. The guard owns the final access
         # decision so it survives upstream merges.
@@ -766,9 +878,9 @@ def check_gbrain_call(
     """Allow a safe call, consume exact approval, or return an approval card.
 
     Phase 6 access model:
-      - Read-only gbrain01 tools (anything not in APPROVAL_GATED_GBRAIN_TOOLS)
+      - Read-only gbrain01 tools (GBRAIN_READ_ONLY_TOOLS)
         are available to all authenticated users including non-admins.
-      - Write / destructive tools (APPROVAL_GATED_GBRAIN_TOOLS) are admin-only
+      - Every other gbrain01 tool, known or new, is admin-only
         and also require explicit one-time approval via the approval card flow,
         or upstream's exact-action card for this same call (one click).
     """

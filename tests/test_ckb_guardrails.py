@@ -883,3 +883,48 @@ def test_policy_prompt_malformed_pins_and_missing_router(tmp_path, monkeypatch):
     _make_boot(tmp_path)
     (tmp_path / "GLOBAL_AI_ROUTER.md").write_text("", encoding="utf-8")
     assert "BOOT CONTRACT BROKEN" in guard.get_policy_prompt()
+
+
+# --- Default-deny GBrain gate (job O, 2026-12-10) ---------------------------------------
+
+
+def test_gbrain_read_tools_run_without_card():
+    for name in ("search", "query", "get_page", "recall", "list_pages", "traverse_graph"):
+        assert guard._gated_call(f"mcp__gbrain01__{name}", {}) is None, name
+
+
+def test_gbrain_write_tools_need_card():
+    for name in ("put_page", "put_pages", "edit_page", "append_page", "forget", "correct",
+                 "memory_write", "remember", "restore_page", "add_link", "add_tag", "capture",
+                 "takes_add", "delete_page", "forget_fact", "revert_version", "think"):
+        assert guard._gated_call(f"mcp__gbrain01__{name}", {}) is not None, name
+
+
+def test_gbrain_sensitive_reads_still_need_card():
+    for name in ("reveal_secret", "reload_schema_pack", "run_doctor", "search_tune",
+                 "file_url", "storage_get", "get_raw_data"):
+        assert guard.gbrain_tool_needs_approval(name), name
+
+
+def test_unknown_new_gbrain_tool_is_gated():
+    assert guard.gbrain_tool_needs_approval("brand_new_tool_2027")
+    assert guard._gated_call("mcp__gbrain01__brand_new_tool_2027", {}) is not None
+
+
+def test_non_admin_gets_no_gbrain_write_or_unknown_tools(tmp_path, monkeypatch):
+    _build_ckb(tmp_path, monkeypatch)
+    fake = _install_fake_mcp(monkeypatch)
+    fake._tools["gbrain01"] = [{"name": n} for n in ("search", "put_page", "forget", "brand_new_tool_2027")]
+
+    _, grants = _authority_grants("search gbrain for onboarding", "regular-user")
+
+    assert "mcp__gbrain01__search" in grants
+    for name in ("put_page", "forget", "brand_new_tool_2027"):
+        assert f"mcp__gbrain01__{name}" not in grants, name
+
+
+def test_non_admin_put_page_call_is_refused(tmp_path, monkeypatch):
+    _build_ckb(tmp_path, monkeypatch)
+    result = guard.check_gbrain_call("mcp__gbrain01__put_page", {"slug": "x"}, "session-1", "regular-user")
+    assert result["allowed"] is False
+
