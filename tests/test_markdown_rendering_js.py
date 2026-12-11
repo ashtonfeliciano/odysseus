@@ -657,3 +657,59 @@ def test_sources_heading_and_its_list_are_boxed(node_available, markdown, headin
 ])
 def test_other_headings_are_not_boxed(node_available, markdown):
     assert "reply-sources" not in _run_markdown_case(markdown)
+
+
+# Guard (2026-12-11): a code block may never be dropped. Each shape counts the
+# fences in and the <pre> blocks out, and checks every code line survives with
+# only the list indent removed, on the paths the chat page uses.
+
+def _fence(indent, lang, lines):
+    return "\n".join([f"{indent}```{lang}", *(indent + line if line else "" for line in lines), f"{indent}```"])
+
+
+_CODE = ["docker run --rm \\", "  -v myvolume:/volume:ro alpine tar -czf /backup/v.tar.gz -C /volume ."]
+
+_CODE_BLOCK_SHAPES = {
+    "column 0 outside a list": (f"Intro\n\n{_fence('', 'bash', _CODE)}\n\nAfter", [_CODE]),
+    "column 0 inside a list": (f"1. step\n\n{_fence('', '', _CODE)}\n\n2. next", [_CODE]),
+    "indented 2 under a bullet": (f"- item\n\n{_fence('  ', 'sh', _CODE)}\n\n  - sub\n- next", [_CODE]),
+    "indented 3 under a number": (f"1. step\n\n{_fence('   ', 'bash', _CODE)}\n\n   - sub\n\n2. next", [_CODE]),
+    "indented 4 under a number and a bullet": (
+        f"1. step\n{_fence('    ', 'python', ['print(1)'])}\n2. next\n\n- item\n{_fence('    ', '', ['x = 2'])}\n- last",
+        [["print(1)"], ["x = 2"]]),
+    "blank lines and list or heading lookalikes inside": (
+        f"1. step\n\n{_fence('   ', 'bash', ['a', '', '', '- not a bullet', '1. not a step', '# not a heading'])}\n\n2. next",
+        [["a", "- not a bullet", "1. not a step", "# not a heading"]]),
+    "two fences under one item": (
+        f"1. step\n\n{_fence('   ', 'bash', ['one'])}\n\n   then\n\n{_fence('   ', 'bash', ['two'])}\n\n   - sub\n\n2. next",
+        [["one"], ["two"]]),
+}
+
+_STREAMED = """await (async () => {
+  const { pathToFileURL } = await import('node:url');
+  const { splitFinalized } = await import(pathToFileURL('static/js/streamingSegmenter.js').href);
+  const render = (t) => mod.mdToHtml(mod.squashOutsideCode(t));
+  let html = '', done = 0;
+  for (let n = 1; n <= input.length; n++) {
+    const next = splitFinalized(input.slice(0, n), render, done);
+    if (next > done) { html += render(input.slice(done, next)); done = next; }
+  }
+  return html + render(input.slice(done));
+})()"""
+
+
+@pytest.mark.parametrize("render_expr", [
+    "mod.processWithThinking(input)",  # saved reply (chatRenderer._renderAssistantBody)
+    "mod.mdToHtml(mod.squashOutsideCode(input))",  # finished stream / persona reply
+    _STREAMED,  # frozen stream chunks (streamingRenderer + streamingSegmenter)
+], ids=["saved", "final", "streamed"])
+@pytest.mark.parametrize("shape", list(_CODE_BLOCK_SHAPES))
+def test_code_blocks_in_equal_code_blocks_out(node_available, shape, render_expr):
+    markdown, blocks = _CODE_BLOCK_SHAPES[shape]
+    html = _run_markdown_case(markdown, render_expr)
+
+    assert html.count("<pre>") == len(blocks) == markdown.count("```") // 2
+    assert "```" not in html and "___" not in html
+    for lines in blocks:
+        for line in filter(None, lines):
+            assert line.replace('"', "&quot;") in html, line
