@@ -477,7 +477,7 @@ def _saved_content(monkeypatch, full_response, metrics):
 
 @pytest.mark.parametrize("tool_events", [
     [],
-    # An MCP tool is never started by a fence, so the fences are still examples.
+    # No fence can start this MCP tool, so the fences are still examples.
     [{"tool": "mcp__gbrain01__search", "command": "{}"}],
 ], ids=["no tool", "mcp tool only"])
 def test_save_assistant_response_keeps_shown_code_fences_when_no_fence_tool_ran(monkeypatch, tool_events):
@@ -487,14 +487,18 @@ def test_save_assistant_response_keeps_shown_code_fences_when_no_fence_tool_ran(
     assert "alpine tar -czf /backup/myvolume.tar.gz -C /volume ." in content
 
 
-def test_save_assistant_response_still_strips_fences_that_ran_as_tools(monkeypatch):
+@pytest.mark.parametrize("fence, tool", [
+    ("```bash\nls /tmp\n```", "bash"),
+    # A built-in email tool runs under its MCP name.
+    ('```read_email\n{"id": "7"}\n```', "mcp__email__read_email"),
+], ids=["bash", "email tool"])
+def test_save_assistant_response_still_strips_fences_that_ran_as_tools(monkeypatch, fence, tool):
     content = _saved_content(
-        monkeypatch, "Checking.\n\n```bash\nls /tmp\n```\n\nDone.",
-        {"model": "m", "tool_events": [{"tool": "bash", "command": "ls /tmp"}]},
+        monkeypatch, f"Checking.\n\n{fence}\n\nDone.",
+        {"model": "m", "tool_events": [{"tool": tool, "command": "x"}]},
     )
 
-    assert "```" not in content and "ls /tmp" not in content
-    assert content.startswith("Checking.") and content.endswith("Done.")
+    assert content == "Checking.\n\nDone."
 
 
 def test_add_user_message_incognito_does_not_mutate_session_history():
